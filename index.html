@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Parghs AI</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1fb;--fg:#1b1f3a;--box:#fff;--me:#4b45d6}
+@media (prefers-color-scheme:dark){:root{--bg:#171a2b;--fg:#e8eaff;--box:#242842}}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,sans-serif}
+header,form,main{width:100%;max-width:720px;margin:0 auto;padding:12px 16px}
+header{display:flex;gap:8px;align-items:center;font-weight:700;font-size:20px}
+header span{flex:1}
+main{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.m{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px 14px;border-radius:16px;background:var(--box);align-self:flex-start;max-width:90%}
+.user{background:var(--me);color:#fff;align-self:flex-end}
+form{display:flex;gap:8px}
+textarea{flex:1;resize:none;font:inherit;padding:10px 14px;border-radius:14px;border:2px solid transparent;background:var(--box);color:inherit}
+textarea:focus{outline:none;border-color:var(--me)}
+button{font:inherit;font-size:15px;border:0;border-radius:14px;padding:8px 16px;background:var(--me);color:#fff;cursor:pointer}
+button:disabled{opacity:.5}
+.m{animation:in .3s ease-out}
+@keyframes in{from{opacity:0;transform:translateY(10px) scale(.97)}}
+.wait::after{content:"● ● ●";font-size:10px;letter-spacing:2px;animation:blink 1s infinite alternate}
+@keyframes blink{to{opacity:.2}}
+button{transition:transform .1s}
+button:active{transform:scale(.94)}
+.m img{display:block;max-width:100%;max-height:240px;border-radius:10px;margin-bottom:6px}
+.assistant{white-space:normal}
+.assistant p{margin:.4em 0}
+.assistant pre{overflow-x:auto;white-space:pre}
+select{font:14px system-ui;background:var(--box);color:var(--fg);border:0;border-radius:10px;padding:6px;max-width:110px}
+#preview{max-width:720px;width:100%;margin:0 auto;padding:0 16px}
+#preview img{height:64px;border-radius:10px;animation:in .3s}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+:root,:root{color-scheme:dark;--bg:#000;--fg:#fff;--box:#000;--me:#fff}
+body{background:radial-gradient(#ffffff26 1px,transparent 1px) 0 0/22px 22px #000;animation:drift 8s linear infinite}
+@keyframes drift{to{background-position:22px 44px}}
+.logo{letter-spacing:-.03em;font-size:24px;background:linear-gradient(100deg,#fff 35%,#555 50%,#fff 65%) 0 0/250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 3s linear infinite}
+@keyframes shine{to{background-position:-250% 0}}
+.m,textarea,select{border:1px solid #444;background:#000}
+.user{background:#fff;color:#000;border-color:#fff}
+textarea:focus{border-color:#fff;box-shadow:0 0 18px #ffffff55}
+button{background:#fff;color:#000;border:1px solid #fff;transition:.2s}
+button:hover{background:#000;color:#fff;box-shadow:0 0 16px #ffffff80}
+footer{text-align:center;padding:0 16px 10px;font-size:13px;color:#aaa}
+#word{display:inline-block;color:#fff;animation:in .4s}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.6/purify.min.js"></script>
+</head>
+<body>
+<header><span class="logo">Parghs AI</span><select id="model" aria-label="Model"><option value="openrouter/free">Free</option><option value="openrouter/auto">Smart (paid)</option></select><button id="key" type="button">Change key</button><button id="clear" type="button">New chat</button></header>
+<main id="log"><div class="m">Ask me anything. You’ll be asked for your OpenRouter key the first time.</div></main>
+<div id="preview"></div>
+<form id="f">
+<button id="pick" type="button" aria-label="Add image">＋</button>
+<input id="file" type="file" accept="image/*" hidden>
+<textarea id="t" rows="2" placeholder="Type a message" aria-label="Message"></textarea>
+<button id="send">Send</button>
+</form>
+<footer>Parghs AI is <b id="word">ready when you are.</b></footer>
+<script>
+const $ = id => document.getElementById(id)
+const SYSTEM = 'Your name is Parghs AI. You are a sharp, helpful assistant. Think carefully before answering, be accurate and clear, and say when you are unsure. Use Markdown when it helps.'
+let image = ''
+
+function clearImage() { image = ''; $('file').value = ''; $('preview').innerHTML = '' }
+
+async function loadImage(file) {
+  if (!file || !file.type.startsWith('image/')) return
+  try {
+    const bmp = await createImageBitmap(file)
+    const scale = Math.min(1, 1568 / Math.max(bmp.width, bmp.height))
+    const c = document.createElement('canvas')
+    c.width = Math.round(bmp.width * scale)
+    c.height = Math.round(bmp.height * scale)
+    const g = c.getContext('2d')
+    g.fillStyle = '#fff'
+    g.fillRect(0, 0, c.width, c.height)
+    g.drawImage(bmp, 0, 0, c.width, c.height)
+    image = c.toDataURL('image/jpeg', 0.85)
+    $('preview').innerHTML = '<img alt="Attached image, tap to remove" title="Tap to remove">'
+    $('preview').firstChild.src = image
+    $('preview').firstChild.onclick = clearImage
+  } catch { alert('Could not read that image. Try a JPG or PNG.') }
+}
+let history = [], busy = false, key = ''
+try { key = localStorage.getItem('orkey') || '' } catch {}
+
+function setKey() {
+  const k = prompt('Paste your OpenRouter key')
+  if (k === null) return
+  key = k.trim()
+  try { localStorage.setItem('orkey', key) } catch {}
+}
+
+function add(role, text) {
+  const d = document.createElement('div')
+  d.className = 'm ' + role
+  d.textContent = text
+  $('log').appendChild(d)
+  $('log').scrollTop = $('log').scrollHeight
+  return d
+}
+
+$('f').onsubmit = async e => {
+  e.preventDefault()
+  const text = $('t').value.trim()
+  if ((!text && !image) || busy) return
+  if (!key) setKey()
+  if (!key) return
+  busy = true
+  $('send').disabled = $('clear').disabled = true
+  $('t').value = ''
+  const sent = image
+  const bubble = add('user', text)
+  let content = text
+  if (sent) {
+    const img = new Image()
+    img.src = sent
+    bubble.prepend(img)
+    content = [{ type: 'text', text: text || 'Describe this image.' }, { type: 'image_url', image_url: { url: sent } }]
+  }
+  clearImage()
+  history.push({ role: 'user', content })
+  const out = add('assistant wait', '')
+  let reply = ''
+  try {
+    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: $('model').value, messages: [{ role: 'system', content: SYSTEM }, ...history], stream: true })
+    })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data.error?.message || 'Request failed: ' + res.status)
+    }
+    const reader = res.body.getReader(), decoder = new TextDecoder()
+    let buffer = ''
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop()
+      for (const line of lines) {
+        if (!line.startsWith('data: ') || line.includes('[DONE]')) continue
+        const data = JSON.parse(line.slice(6))
+        if (data.error) throw new Error(data.error.message)
+        reply += data.choices?.[0]?.delta?.content || ''
+        if (!reply) continue
+        out.classList.remove('wait')
+        out.innerHTML = DOMPurify.sanitize(marked.parse(reply), { FORBID_TAGS: ['img', 'style', 'form', 'video', 'audio', 'source', 'svg'], FORBID_ATTR: ['style'] })
+        $('log').scrollTop = $('log').scrollHeight
+      }
+    }
+    if (!reply) throw new Error('Empty reply. Try again.')
+    history.push({ role: 'assistant', content: reply })
+  } catch (err) {
+    out.classList.remove('wait')
+    out.textContent = 'Error: ' + err.message
+    history.pop()
+    $('t').value = text
+    if (sent) {
+      image = sent
+      $('preview').innerHTML = '<img alt="Attached image">'
+      $('preview').firstChild.src = sent
+      $('preview').firstChild.onclick = clearImage
+    }
+  }
+  busy = false
+  $('send').disabled = $('clear').disabled = false
+}
+
+$('pick').onclick = () => $('file').click()
+$('file').onchange = () => loadImage($('file').files[0])
+$('t').onpaste = e => loadImage(e.clipboardData.files[0])
+$('t').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('f').requestSubmit() }
+}
+const WORDS = ['ready when you are.', 'built different.', 'always curious.', 'here to help.']
+let w = 0
+setInterval(() => {
+  const old = $('word'), next = old.cloneNode()
+  next.textContent = WORDS[++w % WORDS.length]
+  old.replaceWith(next)
+}, 3000)
+$('key').onclick = setKey
+$('clear').onclick = () => { history = []; clearImage(); $('log').innerHTML = '' }
+</script>
+</body>
+</html>
